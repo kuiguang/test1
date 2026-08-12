@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>像素勇者 · 打怪升级</title>
+<style>
+  :root {
+    --bg: #0d0b1a;
+    --panel: #1a1633;
+    --accent: #ffcb3d;
+    --hp: #e63946;
+    --xp: #3da5ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #05040d;
+    color: #fff;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: none;
+  }
+  #wrap {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    background: #0d0b1a;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    max-width: 100%;
+    max-height: 100%;
+    box-shadow: 0 0 0 4px #2a2350, 0 0 40px rgba(0,0,0,.8);
+  }
+  /* Overlays */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(5, 4, 13, 0.82);
+    backdrop-filter: blur(2px);
+    z-index: 10;
+    padding: 20px;
+  }
+  .hidden { display: none !important; }
+  h1 {
+    font-size: clamp(28px, 7vw, 56px);
+    letter-spacing: 4px;
+    color: var(--accent);
+    text-shadow: 3px 3px 0 #b8420f;
+    margin-bottom: 8px;
+  }
+  .sub { color: #b3a9e0; margin-bottom: 24px; font-size: 14px; letter-spacing: 1px; }
+  .btn {
+    background: var(--accent);
+    color: #2a1500;
+    border: none;
+    padding: 14px 34px;
+    font-family: inherit;
+    font-weight: bold;
+    font-size: 18px;
+    letter-spacing: 2px;
+    cursor: pointer;
+    box-shadow: 0 5px 0 #b8420f;
+    transition: transform .05s, box-shadow .05s;
+  }
+  .btn:active { transform: translateY(4px); box-shadow: 0 1px 0 #b8420f; }
+  .help { margin-top: 22px; color: #7d76a8; font-size: 12px; line-height: 1.8; }
+  /* Skill cards */
+  #levelup h2 { color: var(--accent); font-size: 26px; letter-spacing: 3px; margin-bottom: 4px; }
+  #levelup .lvtag { color: var(--xp); margin-bottom: 22px; font-size: 14px; }
+  .cards { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; max-width: 720px; }
+  .card {
+    width: 200px;
+    background: var(--panel);
+    border: 3px solid #3a3268;
+    padding: 18px 16px;
+    cursor: pointer;
+    text-align: left;
+    transition: transform .08s, border-color .08s, background .08s;
+  }
+  .card:hover { transform: translateY(-6px); border-color: var(--accent); background: #221c44; }
+  .card .icon { font-size: 40px; display: block; margin-bottom: 10px; text-align: center; }
+  .card .name { color: var(--accent); font-weight: bold; font-size: 16px; margin-bottom: 8px; letter-spacing: 1px; }
+  .card .desc { color: #c4bce8; font-size: 12px; line-height: 1.6; }
+  .card .lvl { margin-top: 10px; color: #6ee7a0; font-size: 11px; }
+  .card .max { color: #ff8f6e; }
+  /* Death stats */
+  #gameover .stat { color: #c4bce8; font-size: 15px; line-height: 2; margin-bottom: 18px; }
+  #gameover .stat b { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="480" height="270"></canvas>
+
+  <!-- Start screen -->
+  <div id="start" class="overlay">
+    <h1>像素勇者</h1>
+    <div class="sub">击杀怪物 · 升级 · 选择技能 · 活下去</div>
+    <button class="btn" id="startBtn">开 始 冒 险</button>
+    <div class="help">
+      移动：WASD / 方向键 &nbsp;·&nbsp; 触屏：拖动屏幕左侧摇杆<br>
+      自动攻击最近的敌人 · 每次升级三选一技能<br>
+      暂停：P / ESC
+    </div>
+  </div>
+
+  <!-- Level up screen -->
+  <div id="levelup" class="overlay hidden">
+    <h2>⭐ 升级！选择一个技能</h2>
+    <div class="lvtag" id="lvtag">等级 2</div>
+    <div class="cards" id="cards"></div>
+  </div>
+
+  <!-- Pause -->
+  <div id="pause" class="overlay hidden">
+    <h1 style="font-size:40px">暂停</h1>
+    <button class="btn" id="resumeBtn">继 续</button>
+    <div class="help">按 P 或 ESC 继续</div>
+  </div>
+
+  <!-- Game over -->
+  <div id="gameover" class="overlay hidden">
+    <h1 style="color:#e63946;text-shadow:3px 3px 0 #5a0f0f">你 倒 下 了</h1>
+    <div class="stat" id="goStat"></div>
+    <button class="btn" id="restartBtn">再 来 一 次</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.imageSmoothingEnabled = false;
+
+  // ---------- Screens ----------
+  const el = id => document.getElementById(id);
+  const screens = {
+    start: el('start'), levelup: el('levelup'), pause: el('pause'), gameover: el('gameover')
+  };
+  function show(name) { for (const k in screens) screens[k].classList.toggle('hidden', k !== name); }
+  function hideAll() { for (const k in screens) screens[k].classList.add('hidden'); }
+
+  // ---------- Input ----------
+  const keys = {};
+  addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if ((k === 'p' || k === 'escape') && state.running) togglePause();
+    if (k === ' ') e.preventDefault();
+  });
+  addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  // Touch joystick (left half of screen)
+  const touch = { active: false, id: null, ox: 0, oy: 0, dx: 0, dy: 0 };
+  function toCanvas(t) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (t.clientX - r.left) / r.width * W, y: (t.clientY - r.top) / r.height * H };
+  }
+  canvas.addEventListener('touchstart', e => {
+    for (const t of e.changedTouches) {
+      const p = toCanvas(t);
+      if (touch.id === null) { touch.active = true; touch.id = t.identifier; touch.ox = p.x; touch.oy = p.y; touch.dx = 0; touch.dy = 0; }
+    }
+    e.preventDefault();
+  }, { passive: false });
+  canvas.addEventListener('touchmove', e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === touch.id) {
+        const p = toCanvas(t);
+        let dx = p.x - touch.ox, dy = p.y - touch.oy;
+        const len = Math.hypot(dx, dy) || 1, max = 28;
+        if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+        touch.dx = dx / max; touch.dy = dy / max;
+      }
+    }
+    e.preventDefault();
+  }, { passive: false });
+  function endTouch(e) {
+    for (const t of e.changedTouches) if (t.identifier === touch.id) { touch.id = null; touch.active = false; touch.dx = 0; touch.dy = 0; }
+  }
+  canvas.addEventListener('touchend', endTouch);
+  canvas.addEventListener('touchcancel', endTouch);
+
+  // ---------- Game state ----------
+  const state = {
+    running: false, paused: false, over: false, levelChoosing: false,
+    time: 0, kills: 0, spawnTimer: 0, difficulty: 1
+  };
+
+  const player = {
+    x: W / 2, y: H / 2, r: 6, speed: 70,
+    hp: 100, maxHp: 100, level: 1, xp: 0, xpNext: 5,
+    dir: 1, hurtT: 0,
+    // combat stats (modified by skills)
+    dmg: 10, atkRate: 0.7, atkTimer: 0, range: 120,
+    projSpeed: 150, projCount: 1, pierce: 0, crit: 0.05, critMul: 2,
+    regen: 0, lifesteal: 0, magnet: 40, projSize: 3, knock: 40,
+    orbit: 0, orbitAngle: 0, thorns: 0, dodge: 0
+  };
+
+  let enemies = [], projectiles = [], gems = [], particles = [], damageTexts = [];
+
+  function reset() {
+    Object.assign(player, {
+      x: W / 2, y: H / 2, r: 6, speed: 70,
+      hp: 100, maxHp: 100, level: 1, xp: 0, xpNext: 5,
+      dir: 1, hurtT: 0,
+      dmg: 10, atkRate: 0.7, atkTimer: 0, range: 120,
+      projSpeed: 150, projCount: 1, pierce: 0, crit: 0.05, critMul: 2,
+      regen: 0, lifesteal: 0, magnet: 40, projSize: 3, knock: 40,
+      orbit: 0, orbitAngle: 0, thorns: 0, dodge: 0
+    });
+    enemies = []; projectiles = []; gems = []; particles = []; damageTexts = [];
+    state.time = 0; state.kills = 0; state.spawnTimer = 0; state.difficulty = 1;
+    state.over = false; state.paused = false; state.levelChoosing = false;
+  }
+
+  // ---------- Skills ----------
+  // rank tracks how many times chosen; max caps it.
+  const skills = [
+    { id: 'atk',    icon: '⚔️', name: '利刃',   max: 5, desc: '攻击力 +6',
+      apply: p => p.dmg += 6, rankTxt: r => `伤害 +${6*r}` },
+    { id: 'rate',   icon: '⚡', name: '疾风',   max: 5, desc: '攻击速度 +20%',
+      apply: p => p.atkRate *= 0.82, rankTxt: r => `攻速已提升` },
+    { id: 'multi',  icon: '🎯', name: '多重箭', max: 4, desc: '每次多射出 1 发',
+      apply: p => p.projCount += 1, rankTxt: r => `弹幕 x${1+r}` },
+    { id: 'pierce', icon: '🏹', name: '穿透',   max: 3, desc: '弹幕可多穿透 1 个敌人',
+      apply: p => p.pierce += 1, rankTxt: r => `穿透 +${r}` },
+    { id: 'crit',   icon: '💥', name: '暴击',   max: 5, desc: '暴击率 +8%',
+      apply: p => p.crit = Math.min(0.85, p.crit + 0.08), rankTxt: r => `暴击率↑` },
+    { id: 'hp',     icon: '❤️', name: '强壮',   max: 6, desc: '最大生命 +30 并治疗',
+      apply: p => { p.maxHp += 30; p.hp = Math.min(p.maxHp, p.hp + 30); }, rankTxt: r => `生命 +${30*r}` },
+    { id: 'regen',  icon: '🌿', name: '回复',   max: 4, desc: '每秒回复 +1.5 生命',
+      apply: p => p.regen += 1.5, rankTxt: r => `回复 ${(1.5*r).toFixed(1)}/s` },
+    { id: 'speed',  icon: '👟', name: '疾行',   max: 4, desc: '移动速度 +15%',
+      apply: p => p.speed *= 1.15, rankTxt: r => `移速↑` },
+    { id: 'range',  icon: '🔭', name: '鹰眼',   max: 3, desc: '攻击范围 +30%',
+      apply: p => p.range *= 1.3, rankTxt: r => `范围↑` },
+    { id: 'orbit',  icon: '🔥', name: '火焰环', max: 4, desc: '召唤 1 颗环绕的火球',
+      apply: p => p.orbit += 1, rankTxt: r => `火球 x${r}` },
+    { id: 'life',   icon: '🩸', name: '吸血',   max: 3, desc: '击杀敌人回复生命',
+      apply: p => p.lifesteal += 2, rankTxt: r => `吸血↑` },
+    { id: 'magnet', icon: '🧲', name: '磁力',   max: 3, desc: '拾取范围大幅提升',
+      apply: p => p.magnet += 40, rankTxt: r => `拾取范围↑` },
+    { id: 'thorns', icon: '🛡️', name: '荆棘',   max: 3, desc: '受击时反弹伤害',
+      apply: p => p.thorns += 8, rankTxt: r => `反弹 ${8*r}` },
+    { id: 'dodge',  icon: '💨', name: '闪避',   max: 3, desc: '闪避率 +12%',
+      apply: p => p.dodge = Math.min(0.6, p.dodge + 0.12), rankTxt: r => `闪避↑` }
+  ];
+  const ranks = {}; // id -> current rank
+
+  function pickSkillChoices() {
+    const pool = skills.filter(s => (ranks[s.id] || 0) < s.max);
+    const chosen = [];
+    const copy = pool.slice();
+    while (chosen.length < 3 && copy.length) {
+      const i = Math.floor(Math.random() * copy.length);
+      chosen.push(copy.splice(i, 1)[0]);
+    }
+    return chosen;
+  }
+
+  function openLevelUp() {
+    state.levelChoosing = true;
+    const choices = pickSkillChoices();
+    el('lvtag').textContent = '等级 ' + player.level;
+    const cont = el('cards');
+    cont.innerHTML = '';
+    if (choices.length === 0) {
+      // all maxed -> heal fully
+      player.hp = player.maxHp;
+      state.levelChoosing = false;
+      return;
+    }
+    choices.forEach(s => {
+      const cur = ranks[s.id] || 0;
+      const card = document.createElement('div');
+      card.className = 'card';
+      const isNew = cur === 0;
+      card.innerHTML =
+        `<span class="icon">${s.icon}</span>` +
+        `<div class="name">${s.name}${isNew ? '' : ' Lv.' + (cur + 1)}</div>` +
+        `<div class="desc">${s.desc}</div>` +
+        `<div class="lvl">${cur + 1 >= s.max ? '<span class="max">已达上限</span>' : '等级 ' + (cur + 1) + ' / ' + s.max}</div>`;
+      card.onclick = () => chooseSkill(s);
+      cont.appendChild(card);
+    });
+    show('levelup');
+  }
+
+  function chooseSkill(s) {
+    ranks[s.id] = (ranks[s.id] || 0) + 1;
+    s.apply(player);
+    if (s.id === 'orbit') player.orbitAngle = player.orbitAngle || 0;
+    state.levelChoosing = false;
+    hideAll();
+  }
+
+  // ---------- Enemies ----------
+  const enemyTypes = [
+    { key: 'slime', color: '#5fd35f', dark: '#2f8f2f', r: 5, hp: 14, speed: 26, dmg: 8, xp: 1, w: 60 },
+    { key: 'bat',   color: '#b76bff', dark: '#7038b0', r: 4, hp: 9,  speed: 46, dmg: 6, xp: 1, w: 30 },
+    { key: 'orc',   color: '#ff7b4d', dark: '#b03e1a', r: 7, hp: 34, speed: 22, dmg: 14, xp: 3, w: 18 },
+    { key: 'ghost', color: '#8fd0ff', dark: '#3f7fb0', r: 5, hp: 20, speed: 34, dmg: 10, xp: 2, w: 22 },
+    { key: 'demon', color: '#ff4d6d', dark: '#b01030', r: 9, hp: 90, speed: 30, dmg: 22, xp: 8, w: 6 }
+  ];
+
+  function pickEnemyType() {
+    const avail = enemyTypes.filter(t => t.key !== 'demon' || state.time > 45);
+    let total = avail.reduce((a, t) => a + t.w, 0);
+    let r = Math.random() * total;
+    for (const t of avail) { if ((r -= t.w) <= 0) return t; }
+    return avail[0];
+  }
+
+  function spawnEnemy() {
+    const t = pickEnemyType();
+    // spawn just off-screen
+    const side = Math.floor(Math.random() * 4);
+    let x, y, m = 16;
+    if (side === 0) { x = Math.random() * W; y = -m; }
+    else if (side === 1) { x = W + m; y = Math.random() * H; }
+    else if (side === 2) { x = Math.random() * W; y = H + m; }
+    else { x = -m; y = Math.random() * H; }
+    const scale = 1 + state.difficulty * 0.12;
+    enemies.push({
+      x, y, r: t.r, type: t,
+      hp: t.hp * scale, maxHp: t.hp * scale,
+      speed: t.speed * (0.9 + Math.random() * 0.3),
+      dmg: t.dmg, xp: t.xp,
+      hurtT: 0, wob: Math.random() * 6.28, kx: 0, ky: 0
+    });
+  }
+
+  // ---------- Combat ----------
+  function nearestEnemy(x, y, maxD) {
+    let best = null, bd = maxD * maxD;
+    for (const e of enemies) {
+      const d = (e.x - x) ** 2 + (e.y - y) ** 2;
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+
+  function fire() {
+    const target = nearestEnemy(player.x, player.y, player.range);
+    if (!target) return;
+    const baseAng = Math.atan2(target.y - player.y, target.x - player.x);
+    const n = player.projCount;
+    const spread = 0.22;
+    for (let i = 0; i < n; i++) {
+      const off = n === 1 ? 0 : (i - (n - 1) / 2) * spread;
+      const a = baseAng + off;
+      projectiles.push({
+        x: player.x, y: player.y,
+        vx: Math.cos(a) * player.projSpeed, vy: Math.sin(a) * player.projSpeed,
+        r: player.projSize, life: 1.6, pierce: player.pierce, hit: []
+      });
+    }
+  }
+
+  function dealDamage(e, dmg, kx, ky) {
+    let d = dmg, crit = false;
+    if (Math.random() < player.crit) { d *= player.critMul; crit = true; }
+    d = Math.round(d);
+    e.hp -= d;
+    e.hurtT = 0.12;
+    e.kx += kx; e.ky += ky;
+    damageTexts.push({ x: e.x, y: e.y - e.r - 2, txt: '' + d, life: 0.6, crit });
+    if (e.hp <= 0) killEnemy(e);
+  }
+
+  function killEnemy(e) {
+    e.dead = true;
+    state.kills++;
+    if (player.lifesteal) player.hp = Math.min(player.maxHp, player.hp + player.lifesteal);
+    gems.push({ x: e.x, y: e.y, r: 2.5, xp: e.xp, vx: 0, vy: 0, t: 0 });
+    burst(e.x, e.y, e.type.color, 8);
+  }
+
+  function hurtPlayer(dmg, sx, sy) {
+    if (player.hurtT > 0) return;
+    if (Math.random() < player.dodge) { damageTexts.push({ x: player.x, y: player.y - 10, txt: '闪避', life: 0.6, crit: false, dodge: true }); return; }
+    player.hp -= dmg;
+    player.hurtT = 0.6;
+    burst(player.x, player.y, '#ff5566', 6);
+    if (player.hp <= 0) gameOver();
+  }
+
+  function gainXp(amount) {
+    player.xp += amount;
+    while (player.xp >= player.xpNext) {
+      player.xp -= player.xpNext;
+      player.level++;
+      player.xpNext = Math.floor(5 + player.level * player.level * 1.6);
+      player.hp = Math.min(player.maxHp, player.hp + 6);
+      pendingLevelUps++;
+    }
+  }
+  let pendingLevelUps = 0;
+
+  // ---------- Particles ----------
+  function burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.28, s = 20 + Math.random() * 50;
+      particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.4 + Math.random() * 0.3, color, r: 1 + Math.random() * 2 });
+    }
+  }
+
+  // ---------- Update ----------
+  function update(dt) {
+    state.time += dt;
+    state.difficulty = 1 + state.time / 22;
+
+    // regen
+    if (player.regen) player.hp = Math.min(player.maxHp, player.hp + player.regen * dt);
+    if (player.hurtT > 0) player.hurtT -= dt;
+
+    // movement
+    let mx = 0, my = 0;
+    if (keys['w'] || keys['arrowup']) my -= 1;
+    if (keys['s'] || keys['arrowdown']) my += 1;
+    if (keys['a'] || keys['arrowleft']) mx -= 1;
+    if (keys['d'] || keys['arrowright']) mx += 1;
+    if (touch.active) { mx += touch.dx; my += touch.dy; }
+    const ml = Math.hypot(mx, my);
+    if (ml > 0.01) {
+      mx /= Math.max(1, ml); my /= Math.max(1, ml);
+      if (mx !== 0) player.dir = mx > 0 ? 1 : -1;
+      player.x += mx * player.speed * dt;
+      player.y += my * player.speed * dt;
+      player.x = Math.max(player.r, Math.min(W - player.r, player.x));
+      player.y = Math.max(player.r, Math.min(H - player.r, player.y));
+      player.walk = (player.walk || 0) + dt * 10;
+    }
+
+    // spawning
+    state.spawnTimer -= dt;
+    const spawnInterval = Math.max(0.28, 1.3 - state.time / 55);
+    if (state.spawnTimer <= 0) {
+      state.spawnTimer = spawnInterval;
+      const batch = 1 + Math.floor(state.time / 30);
+      for (let i = 0; i < batch; i++) spawnEnemy();
+    }
+
+    // auto attack
+    player.atkTimer -= dt;
+    if (player.atkTimer <= 0) {
+      player.atkTimer = player.atkRate;
+      fire();
+    }
+
+    // orbit fireballs
+    if (player.orbit > 0) {
+      player.orbitAngle += dt * 2.4;
+      for (let i = 0; i < player.orbit; i++) {
+        const a = player.orbitAngle + (i / player.orbit) * 6.283;
+        const ox = player.x + Math.cos(a) * 26, oy = player.y + Math.sin(a) * 26;
+        for (const e of enemies) {
+          if (!e.dead && (e.x - ox) ** 2 + (e.y - oy) ** 2 < (e.r + 4) ** 2 && (e._oT || 0) <= 0) {
+            dealDamage(e, player.dmg * 0.6, (e.x - ox) * 2, (e.y - oy) * 2);
+            e._oT = 0.25;
+          }
+        }
+      }
+    }
+    for (const e of enemies) if (e._oT > 0) e._oT -= dt;
+
+    // projectiles
+    for (const p of projectiles) {
+      p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+      for (const e of enemies) {
+        if (e.dead || p.hit.includes(e)) continue;
+        if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < (e.r + p.r) ** 2) {
+          const kb = player.knock;
+          dealDamage(e, player.dmg, (p.vx > 0 ? 1 : -1) * kb, (p.vy > 0 ? 0.5 : -0.5) * kb);
+          p.hit.push(e);
+          if (p.pierce-- <= 0) { p.life = 0; break; }
+        }
+      }
+    }
+    projectiles = projectiles.filter(p => p.life > 0 && p.x > -10 && p.x < W + 10 && p.y > -10 && p.y < H + 10);
+
+    // enemies move & attack
+    for (const e of enemies) {
+      if (e.dead) continue;
+      if (e.hurtT > 0) e.hurtT -= dt;
+      e.wob += dt * 8;
+      const dx = player.x - e.x, dy = player.y - e.y;
+      const d = Math.hypot(dx, dy) || 1;
+      // knockback decay
+      e.x += e.kx * dt; e.y += e.ky * dt;
+      e.kx *= 0.86; e.ky *= 0.86;
+      e.x += (dx / d) * e.speed * dt;
+      e.y += (dy / d) * e.speed * dt;
+      if (d < e.r + player.r + 1) {
+        hurtPlayer(e.dmg, e.x, e.y);
+        if (player.thorns) dealDamage(e, player.thorns, -dx / d * 30, -dy / d * 30);
+        // small knockback on contact
+        e.kx -= dx / d * 30; e.ky -= dy / d * 30;
+      }
+    }
+    // separation (avoid stacking)
+    for (let i = 0; i < enemies.length; i++) {
+      const a = enemies[i]; if (a.dead) continue;
+      for (let j = i + 1; j < enemies.length; j++) {
+        const b = enemies[j]; if (b.dead) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy, rr = a.r + b.r;
+        if (d2 < rr * rr && d2 > 0.01) {
+          const d = Math.sqrt(d2), push = (rr - d) / 2;
+          const nx = dx / d, ny = dy / d;
+          a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+        }
+      }
+    }
+    enemies = enemies.filter(e => !e.dead);
+
+    // gems: magnet + collect
+    for (const g of gems) {
+      g.t += dt;
+      const dx = player.x - g.x, dy = player.y - g.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < player.magnet) { g.vx += dx / d * 400 * dt; g.vy += dy / d * 400 * dt; }
+      g.x += g.vx * dt; g.y += g.vy * dt;
+      g.vx *= 0.9; g.vy *= 0.9;
+      if (d < player.r + 3) { g.dead = true; gainXp(g.xp); }
+    }
+    gems = gems.filter(g => !g.dead);
+
+    // particles / texts
+    for (const pt of particles) { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vx *= 0.9; pt.vy *= 0.9; pt.life -= dt; }
+    particles = particles.filter(p => p.life > 0);
+    for (const t of damageTexts) { t.y -= 18 * dt; t.life -= dt; }
+    damageTexts = damageTexts.filter(t => t.life > 0);
+
+    // process level ups (pause game for choice)
+    if (pendingLevelUps > 0 && !state.levelChoosing) {
+      pendingLevelUps--;
+      openLevelUp();
+    }
+  }
+
+  // ---------- Render ----------
+  function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w, h); }
+
+  function drawBackground() {
+    ctx.fillStyle = '#0d0b1a';
+    ctx.fillRect(0, 0, W, H);
+    // grid tiles
+    ctx.fillStyle = '#12102a';
+    for (let y = 0; y < H; y += 24) {
+      for (let x = 0; x < W; x += 24) {
+        if (((x / 24) + (y / 24)) % 2 === 0) ctx.fillRect(x, y, 24, 24);
+      }
+    }
+    // subtle dots
+    ctx.fillStyle = '#191636';
+    for (let y = 12; y < H; y += 24) for (let x = 12; x < W; x += 24) ctx.fillRect(x, y, 2, 2);
+  }
+
+  function drawPlayer() {
+    const p = player;
+    const bob = Math.sin(p.walk || 0) * 1;
+    const flip = p.dir < 0;
+    const x = Math.round(p.x - 5), y = Math.round(p.y - 8 + bob);
+    const hurt = p.hurtT > 0 && Math.floor(p.hurtT * 20) % 2 === 0;
+    const body = hurt ? '#ffffff' : '#ffd27f';
+    const cloth = hurt ? '#ffffff' : '#3da5ff';
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(x + 1, Math.round(p.y + 5), 8, 2);
+    // legs
+    px(x + 2, y + 11, 2, 3, '#2a2a3a');
+    px(x + 6, y + 11, 2, 3, '#2a2a3a');
+    // body/cloak
+    px(x + 2, y + 6, 6, 6, cloth);
+    // head
+    px(x + 2, y + 1, 6, 5, body);
+    // hair
+    px(x + 2, y, 6, 2, '#7a4a1a');
+    // eyes
+    px(x + (flip ? 3 : 5), y + 3, 1, 1, '#1a1a2a');
+    // sword arm side indicator
+    px(x + (flip ? 0 : 8), y + 6, 2, 4, '#c0c0d0');
+  }
+
+  function drawEnemy(e) {
+    const t = e.type;
+    const flash = e.hurtT > 0;
+    const c = flash ? '#ffffff' : t.color;
+    const dc = flash ? '#ffffff' : t.dark;
+    const bob = Math.sin(e.wob) * 1.2;
+    const x = Math.round(e.x - e.r), y = Math.round(e.y - e.r + bob);
+    const s = e.r * 2;
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(Math.round(e.x - e.r), Math.round(e.y + e.r - 1), s, 2);
+    if (t.key === 'bat') {
+      // wings
+      px(x - 2, y + 1, 3, 3, dc); px(x + s - 1, y + 1, 3, 3, dc);
+      px(x + 1, y + 1, s - 2, s - 2, c);
+      px(x + 2, y + 3, 1, 1, '#ff2b2b'); px(x + s - 3, y + 3, 1, 1, '#ff2b2b');
+    } else if (t.key === 'ghost') {
+      ctx.globalAlpha = 0.85;
+      px(x + 1, y, s - 2, s, c);
+      px(x, y + 2, 1, s - 2, c); px(x + s - 1, y + 2, 1, s - 2, c);
+      ctx.globalAlpha = 1;
+      px(x + 2, y + 3, 2, 2, '#1a2a3a'); px(x + s - 4, y + 3, 2, 2, '#1a2a3a');
+    } else if (t.key === 'demon') {
+      px(x, y + 1, s, s - 1, c);
+      // horns
+      px(x - 1, y - 2, 2, 3, dc); px(x + s - 1, y - 2, 2, 3, dc);
+      px(x + 2, y + 3, 2, 2, '#ffe14d'); px(x + s - 4, y + 3, 2, 2, '#ffe14d');
+      px(x + 3, y + s - 3, s - 6, 1, dc);
+    } else if (t.key === 'orc') {
+      px(x, y + 1, s, s - 1, c);
+      px(x + 1, y + s - 2, 2, 2, dc); px(x + s - 3, y + s - 2, 2, 2, dc);
+      px(x + 2, y + 3, 2, 2, '#2a1a1a'); px(x + s - 4, y + 3, 2, 2, '#2a1a1a');
+      px(x + 3, y + 6, s - 6, 1, '#fff'); // tusks/teeth
+    } else {
+      // slime
+      px(x + 1, y + 2, s - 2, s - 2, c);
+      px(x, y + s - 3, s, 2, dc);
+      px(x + 2, y + 4, 1, 2, '#0a2a0a'); px(x + s - 3, y + 4, 1, 2, '#0a2a0a');
+    }
+    // hp bar for tough enemies
+    if (e.maxHp > 20 && e.hp < e.maxHp) {
+      const bw = s + 2;
+      px(x - 1, y - 4, bw, 2, '#3a1010');
+      px(x - 1, y - 4, Math.max(0, (e.hp / e.maxHp) * bw), 2, '#5fd35f');
+    }
+  }
+
+  function drawOrbit() {
+    if (player.orbit <= 0) return;
+    for (let i = 0; i < player.orbit; i++) {
+      const a = player.orbitAngle + (i / player.orbit) * 6.283;
+      const ox = Math.round(player.x + Math.cos(a) * 26), oy = Math.round(player.y + Math.sin(a) * 26);
+      px(ox - 2, oy - 2, 4, 4, '#ff9c3d');
+      px(ox - 1, oy - 3, 2, 1, '#ffe14d');
+      px(ox - 1, oy - 1, 2, 2, '#fff2b0');
+    }
+  }
+
+  function drawHUD() {
+    // top bars
+    const pad = 6, barW = W - pad * 2;
+    // XP bar (thin, top)
+    px(pad, pad, barW, 4, '#141230');
+    px(pad, pad, barW * (player.xp / player.xpNext), 4, '#3da5ff');
+    // HP bar
+    px(pad, pad + 6, 90, 7, '#3a1015');
+    px(pad, pad + 6, 90 * Math.max(0, player.hp / player.maxHp), 7, '#e63946');
+    ctx.fillStyle = '#fff';
+    ctx.font = '7px "Courier New", monospace';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`HP ${Math.max(0, Math.ceil(player.hp))}/${player.maxHp}`, pad + 2, pad + 7);
+
+    // level badge
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffcb3d';
+    ctx.font = 'bold 9px "Courier New", monospace';
+    ctx.fillText('Lv.' + player.level, pad, pad + 16);
+
+    // timer & kills (right)
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#c4bce8';
+    ctx.font = '9px "Courier New", monospace';
+    const mm = String(Math.floor(state.time / 60)).padStart(2, '0');
+    const ss = String(Math.floor(state.time % 60)).padStart(2, '0');
+    ctx.fillText(`⏱ ${mm}:${ss}   ☠ ${state.kills}`, W - pad, pad + 15);
+    ctx.textAlign = 'left';
+  }
+
+  function render() {
+    drawBackground();
+    // gems
+    for (const g of gems) {
+      const bl = Math.sin(g.t * 10) > 0 ? '#7fff9f' : '#3da5ff';
+      px(Math.round(g.x - 1), Math.round(g.y - 2), 2, 4, bl);
+      px(Math.round(g.x - 2), Math.round(g.y - 1), 4, 2, bl);
+    }
+    // particles
+    for (const pt of particles) {
+      ctx.globalAlpha = Math.max(0, pt.life * 2);
+      px(Math.round(pt.x), Math.round(pt.y), Math.ceil(pt.r), Math.ceil(pt.r), pt.color);
+      ctx.globalAlpha = 1;
+    }
+    for (const e of enemies) drawEnemy(e);
+    drawOrbit();
+    drawPlayer();
+    // projectiles
+    for (const p of projectiles) {
+      px(Math.round(p.x - p.r), Math.round(p.y - p.r), p.r * 2, p.r * 2, '#ffe14d');
+      px(Math.round(p.x - 1), Math.round(p.y - 1), 2, 2, '#fff');
+    }
+    // damage texts
+    ctx.font = 'bold 8px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    for (const t of damageTexts) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, t.life * 2));
+      ctx.fillStyle = t.dodge ? '#8fd0ff' : (t.crit ? '#ffcb3d' : '#ffffff');
+      ctx.fillText(t.txt, Math.round(t.x), Math.round(t.y));
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'left';
+    drawHUD();
+  }
+
+  // ---------- Loop ----------
+  let last = 0;
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!last) last = ts;
+    let dt = (ts - last) / 1000;
+    last = ts;
+    if (dt > 0.05) dt = 0.05; // clamp
+    if (state.running && !state.paused && !state.levelChoosing && !state.over) {
+      update(dt);
+    }
+    if (state.running) render();
+  }
+  requestAnimationFrame(loop);
+
+  // ---------- Flow ----------
+  function startGame() {
+    reset();
+    for (const k in ranks) delete ranks[k];
+    pendingLevelUps = 0;
+    state.running = true; state.paused = false; state.over = false;
+    hideAll();
+  }
+  function togglePause() {
+    if (!state.running || state.over || state.levelChoosing) return;
+    state.paused = !state.paused;
+    show(state.paused ? 'pause' : '');
+    if (!state.paused) hideAll();
+  }
+  function gameOver() {
+    state.over = true;
+    player.hp = 0;
+    const mm = String(Math.floor(state.time / 60)).padStart(2, '0');
+    const ss = String(Math.floor(state.time % 60)).padStart(2, '0');
+    el('goStat').innerHTML =
+      `存活时间 <b>${mm}:${ss}</b><br>击杀数 <b>${state.kills}</b><br>达到等级 <b>${player.level}</b>`;
+    show('gameover');
+  }
+
+  el('startBtn').onclick = startGame;
+  el('restartBtn').onclick = startGame;
+  el('resumeBtn').onclick = togglePause;
+
+  show('start');
+})();
+</script>
+</body>
+</html>
